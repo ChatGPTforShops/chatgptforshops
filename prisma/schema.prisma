@@ -1,0 +1,386 @@
+// This is your Prisma schema file
+// Learn more: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================
+// USER & AUTHENTICATION
+// ============================================
+
+model User {
+  id            String    @id @default(cuid())
+  email         String    @unique
+  name          String?
+  emailVerified DateTime?
+  image         String?
+  password      String? // For email/password auth
+  
+  // Relations
+  accounts      Account[]
+  sessions      Session[]
+  sites         Site[]
+  subscription  Subscription?
+  
+  // Metadata
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  
+  @@map("users")
+}
+
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String? @db.Text
+  access_token      String? @db.Text
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String? @db.Text
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+  @@map("accounts")
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("sessions")
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+  @@map("verification_tokens")
+}
+
+// ============================================
+// SUBSCRIPTION & BILLING
+// ============================================
+
+model Subscription {
+  id                     String   @id @default(cuid())
+  userId                 String   @unique
+  user                   User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  // Stripe
+  stripeCustomerId       String   @unique
+  stripeSubscriptionId   String   @unique
+  stripePriceId          String
+  stripeCurrentPeriodEnd DateTime
+  
+  // Plan
+  planTier               String   // starter, professional, enterprise, custom
+  planPrice              Decimal  @db.Decimal(10, 2)
+  
+  // Limits
+  productLimit           Int
+  storeLimit             Int
+  
+  // Status
+  status                 String   @default("active") // active, canceled, past_due, trialing
+  cancelAtPeriodEnd      Boolean  @default(false)
+  
+  // Dates
+  createdAt              DateTime @default(now())
+  updatedAt              DateTime @updatedAt
+  
+  @@map("subscriptions")
+}
+
+// ============================================
+// SITES & STORES
+// ============================================
+
+model Site {
+  id          String   @id @default(cuid())
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  // Site info
+  name        String
+  url         String
+  domain      String
+  
+  // Platform type
+  platform    String   // "woocommerce" or "shopify"
+  
+  // WooCommerce connection
+  woocommerceUrl       String?
+  woocommerceKey       String?  // Encrypted
+  woocommerceSecret    String?  // Encrypted
+  
+  // Shopify connection
+  shopifyDomain        String?  // mystore.myshopify.com
+  shopifyAccessToken   String?  // Encrypted
+  shopifyApiKey        String?  // Encrypted (for custom apps)
+  shopifyApiSecret     String?  // Encrypted (for custom apps)
+  
+  // FTP configuration
+  ftpHost     String?
+  ftpPort     Int?     @default(21)
+  ftpUsername String?  // Encrypted
+  ftpPassword String?  // Encrypted
+  ftpPath     String?  @default("/")
+  
+  // Settings
+  autoSync      Boolean  @default(true)
+  syncFrequency String   @default("daily") // daily, weekly, manual
+  
+  // AI Settings
+  aiModel       String   @default("gpt-4o-mini")
+  aiQuality     String   @default("medium") // low, medium, high
+  
+  // llms.txt
+  llmsFileUrl       String?
+  llmsLastGenerated DateTime?
+  llmsVersion       Int      @default(0)
+  
+  // Usage tracking
+  productsCount Int @default(0)
+  
+  // Relations
+  products    Product[]
+  llmsFiles   LlmsFile[]
+  analytics   Analytics[]
+  
+  // Metadata
+  status      String   @default("active") // active, paused, error
+  lastSyncAt  DateTime?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  
+  @@index([userId])
+  @@index([platform])
+  @@map("sites")
+}
+
+// ============================================
+// PRODUCTS & FAQs
+// ============================================
+
+model Product {
+  id          String   @id @default(cuid())
+  siteId      String
+  site        Site     @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  
+  // Platform-specific IDs
+  externalId  String   // WooCommerce ID or Shopify ID (as string)
+  platform    String   // "woocommerce" or "shopify"
+  
+  // Product data (universal)
+  name          String
+  slug          String
+  description   String?  @db.Text
+  shortDescription String? @db.Text
+  sku           String?
+  price         Decimal  @db.Decimal(10, 2)
+  regularPrice  Decimal? @db.Decimal(10, 2)
+  salePrice     Decimal? @db.Decimal(10, 2)
+  
+  // Product details
+  categories    String[] // Array of category names
+  tags          String[] // Array of tag names
+  images        String[] // Array of image URLs
+  inStock       Boolean  @default(true)
+  stockQuantity Int?
+  
+  // Shopify specific (optional)
+  vendor        String?
+  productType   String?
+  
+  // AI Generated content
+  hasFaq        Boolean  @default(false)
+  faqGeneratedAt DateTime?
+  
+  // Relations
+  faqs          Faq[]
+  
+  // Metadata
+  views         Int      @default(0)
+  aiMentions    Int      @default(0)
+  lastSyncAt    DateTime @default(now())
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  
+  @@unique([siteId, externalId, platform])
+  @@index([siteId])
+  @@index([slug])
+  @@index([platform])
+  @@map("products")
+}
+
+model Faq {
+  id          String   @id @default(cuid())
+  productId   String
+  product     Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  
+  question    String   @db.Text
+  answer      String   @db.Text
+  category    String?  // general, technical, shipping, pricing, etc.
+  order       Int      @default(0)
+  
+  // AI metadata
+  generatedBy String   @default("gpt-4o-mini")
+  confidence  Decimal? @db.Decimal(3, 2) // 0.00 - 1.00
+  
+  // Metadata
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  
+  @@index([productId])
+  @@map("faqs")
+}
+
+// ============================================
+// LLMS.TXT FILES
+// ============================================
+
+model LlmsFile {
+  id          String   @id @default(cuid())
+  siteId      String
+  site        Site     @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  
+  version     Int
+  content     String   @db.Text
+  fileUrl     String?  // Vercel Blob URL
+  fileSize    Int      // Bytes
+  
+  // Generation metadata
+  productsCount Int
+  faqsCount     Int
+  generatedBy   String   @default("gpt-4o-mini")
+  generationTime Int     // Milliseconds
+  
+  // Deployment
+  isDeployed  Boolean  @default(false)
+  deployedAt  DateTime?
+  deployMethod String? // ftp, manual
+  
+  // Metadata
+  createdAt   DateTime @default(now())
+  
+  @@index([siteId])
+  @@index([version])
+  @@map("llms_files")
+}
+
+// ============================================
+// ANALYTICS
+// ============================================
+
+model Analytics {
+  id          String   @id @default(cuid())
+  siteId      String
+  site        Site     @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  
+  date        DateTime @db.Date
+  
+  // Metrics
+  productViews    Int @default(0)
+  aiMentions      Int @default(0)
+  llmsDownloads   Int @default(0)
+  apiCalls        Int @default(0)
+  
+  // AI costs
+  openaiCost      Decimal @db.Decimal(10, 4) @default(0)
+  tokensUsed      Int     @default(0)
+  
+  // Metadata
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  
+  @@unique([siteId, date])
+  @@index([siteId])
+  @@index([date])
+  @@map("analytics")
+}
+
+// ============================================
+// USAGE TRACKING
+// ============================================
+
+model UsageLog {
+  id          String   @id @default(cuid())
+  userId      String
+  siteId      String?
+  
+  // What happened
+  action      String   // faq-generation, llms-generation, sync, etc.
+  aiModel     String?  // which model was used
+  
+  // Costs
+  tokensUsed  Int      @default(0)
+  costUSD     Decimal  @db.Decimal(10, 6)
+  
+  // Metadata
+  duration    Int?     // milliseconds
+  success     Boolean  @default(true)
+  error       String?  @db.Text
+  
+  createdAt   DateTime @default(now())
+  
+  @@index([userId])
+  @@index([siteId])
+  @@index([createdAt])
+  @@map("usage_logs")
+}
+
+// ============================================
+// JOBS & QUEUE
+// ============================================
+
+model Job {
+  id          String   @id @default(cuid())
+  
+  type        String   // sync-products, generate-faq, generate-llms, deploy-llms
+  status      String   @default("pending") // pending, processing, completed, failed
+  
+  // Job data
+  siteId      String?
+  productId   String?
+  data        Json?
+  
+  // Results
+  result      Json?
+  error       String?  @db.Text
+  
+  // Timing
+  startedAt   DateTime?
+  completedAt DateTime?
+  duration    Int?     // Milliseconds
+  
+  // Retry
+  attempts    Int      @default(0)
+  maxAttempts Int      @default(3)
+  
+  // Metadata
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  
+  @@index([status])
+  @@index([type])
+  @@index([siteId])
+  @@map("jobs")
+}
